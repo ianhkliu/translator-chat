@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>即時翻譯通訊 / Obrolan Terjemahan Langsung</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        /* 自訂滾動條樣式 */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 10px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+        .chat-bg {
+            background-color: #e5ddd5;
+            background-image: url('https://www.transparenttextures.com/patterns/cubes.png');
+        }
+    </style>
+</head>
+<body class="bg-gray-100 h-screen flex flex-col items-center justify-center font-sans">
+
+    <!-- App Container -->
+    <div id="app-container" class="w-full max-w-md h-full md:h-[90vh] bg-white md:rounded-2xl shadow-2xl overflow-hidden flex flex-col relative">
+        
+        <!-- 載入中遮罩 -->
+        <div id="loading-overlay" class="absolute inset-0 bg-white z-50 flex flex-col items-center justify-center hidden">
+            <i class="fas fa-circle-notch fa-spin text-4xl text-blue-500 mb-4"></i>
+            <p class="text-gray-600" id="loading-text">連線中... / Menghubungkan...</p>
+        </div>
+
+        <!-- 畫面一：登入與語言選擇 -->
+        <div id="setup-screen" class="flex flex-col h-full p-8 justify-center">
+            <div class="text-center mb-10">
+                <div class="w-20 h-20 bg-blue-500 rounded-full flex items-center justify-center mx-auto mb-4 shadow-lg">
+                    <i class="fas fa-globe-asia text-white text-4xl"></i>
+                </div>
+                <h1 class="text-2xl font-bold text-gray-800">跨語言聊天室</h1>
+                <p class="text-sm text-gray-500 mt-1">Obrolan Lintas Bahasa</p>
+            </div>
+
+            <div class="space-y-6">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">暱稱 / Nama Panggilan</label>
+                    <input type="text" id="username-input" class="w-full px-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition" placeholder="輸入暱稱 / Masukkan nama">
+                </div>
+
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">選擇您的語言 / Pilih Bahasa Anda</label>
+                    <div class="grid grid-cols-2 gap-4">
+                        <button onclick="selectLanguage('zh')" id="lang-zh" class="lang-btn py-3 border-2 border-gray-200 rounded-lg font-medium text-gray-600 hover:border-blue-500 hover:text-blue-500 transition focus:outline-none">
+                            🇹🇼 中文
+                        </button>
+                        <button onclick="selectLanguage('id')" id="lang-id" class="lang-btn py-3 border-2 border-gray-200 rounded-lg font-medium text-gray-600 hover:border-blue-500 hover:text-blue-500 transition focus:outline-none">
+                            🇮🇩 Indonesia
+                        </button>
+                    </div>
+                </div>
+
+                <button onclick="enterChat()" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg shadow-md transition mt-4">
+                    進入聊天 / Masuk Obrolan
+                </button>
+                <p id="setup-error" class="text-red-500 text-sm text-center hidden"></p>
+            </div>
+        </div>
+
+        <!-- 畫面二：聊天介面 -->
+        <div id="chat-screen" class="flex flex-col h-full hidden">
+            <!-- Header -->
+            <div class="bg-blue-600 text-white px-4 py-3 flex items-center justify-between shadow-md z-10">
+                <div class="flex items-center gap-3">
+                    <button onclick="leaveChat()" class="text-white hover:text-gray-200 focus:outline-none">
+                        <i class="fas fa-arrow-left"></i>
+                    </button>
+                    <div>
+                        <h2 class="font-bold text-lg leading-tight" id="chat-header-title">聊天室</h2>
+                        <p class="text-xs text-blue-200" id="chat-header-subtitle">您以 中文 登入</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Messages Area -->
+            <div id="messages-container" class="flex-1 chat-bg p-4 overflow-y-auto flex flex-col gap-3">
+                <!-- 訊息將透過 JS 動態產生於此 -->
+            </div>
+
+            <!-- Input Area -->
+            <div class="bg-white p-3 border-t border-gray-200 flex items-end gap-2">
+                <textarea id="message-input" rows="1" class="flex-1 max-h-32 bg-gray-100 rounded-2xl px-4 py-3 outline-none resize-none overflow-hidden" placeholder="輸入訊息..."></textarea>
+                <button id="send-button" onclick="sendMessage()" class="bg-blue-600 hover:bg-blue-700 text-white rounded-full w-12 h-12 flex items-center justify-center shadow-md transition flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed">
+                    <i class="fas fa-paper-plane"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, doc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- 全域狀態 ---
+        let app, auth, db;
+        let currentUser = null;
+        let unsubscribeMessages = null;
+        
+        window.userState = {
+            name: '',
+            lang: '', // 'zh' 或 'id'
+            uid: ''
+        };
+
+        // UI 元素
+        const setupScreen = document.getElementById('setup-screen');
+        const chatScreen = document.getElementById('chat-screen');
+        const loadingOverlay = document.getElementById('loading-overlay');
+        const loadingText = document.getElementById('loading-text');
+        const messagesContainer = document.getElementById('messages-container');
+        const messageInput = document.getElementById('message-input');
+        const sendButton = document.getElementById('send-button');
+
+        // --- 初始化 Firebase ---
+        const initFirebase = async () => {
+            try {
+                const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+                    // Fallback mock config if not in environment
+                    apiKey: "mock-key", authDomain: "mock.firebaseapp.com", projectId: "mock-project"
+                };
+                
+                app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+
+                // Auth Rule 3: 必須先進行認證
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        currentUser = user;
+                        window.userState.uid = user.uid;
+                    }
+                });
+
+            } catch (error) {
+                console.error("Firebase 初始化失敗:", error);
+                // 為了讓非整合環境也能預覽，即使失敗也讓使用者體驗基本介面
+            }
+        };
+
+        initFirebase();
+
+        // --- 翻譯功能 (Gemini API) ---
+        const translateText = async (text, targetLang) => {
+            const apiKey = ""; // 執行環境會自動提供
+            if (!apiKey) {
+                console.warn("未提供 API Key，回傳模擬翻譯");
+                return targetLang === 'id' ? "[ID: " + text + "]" : "[ZH: " + text + "]";
+            }
+
+            const langName = targetLang === 'id' ? 'Indonesian' : 'Traditional Chinese';
+            const prompt = `Translate the following text to ${langName}. Return ONLY the translated text, without any quotes, explanations, or formatting. Text: ${text}`;
+            
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+            const payload = {
+                contents: [{ parts: [{ text: prompt }] }]
+            };
+
+            // 指數退避重試邏輯
+            let delay = 1000;
+            const retries = 5;
+            for (let i = 0; i < retries; i++) {
+                try {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    const data = await response.json();
+                    if (data.candidates && data.candidates[0].content.parts[0].text) {
+                        return data.candidates[0].content.parts[0].text.trim();
+                    }
+                    throw new Error("Invalid response format");
+                } catch (err) {
+                    if (i === retries - 1) {
+                        console.error("翻譯失敗:", err);
+                        return "[翻譯錯誤 / Terjemahan Gagal]"; 
+                    }
+                    await new Promise(res => setTimeout(res, delay));
+                    delay *= 2;
+                }
+            }
+        };
+
+        // --- UI 互動邏輯 ---
+        
+        window.selectLanguage = (lang) => {
+            window.userState.lang = lang;
+            document.querySelectorAll('.lang-btn').forEach(btn => {
+                btn.classList.remove('border-blue-500', 'text-blue-500', 'bg-blue-50');
+            });
+            const selectedBtn = document.getElementById(`lang-${lang}`);
+            selectedBtn.classList.add('border-blue-500', 'text-blue-500', 'bg-blue-50');
+            
+            // 更新 placeholder
+            document.getElementById('message-input').placeholder = lang === 'zh' ? '輸入訊息...' : 'Ketik pesan...';
+        };
+
+        window.enterChat = () => {
+            const nameInput = document.getElementById('username-input').value.trim();
+            const errorElement = document.getElementById('setup-error');
+
+            if (!nameInput) {
+                errorElement.innerText = "請輸入暱稱 / Harap masukkan nama";
+                errorElement.classList.remove('hidden');
+                return;
+            }
+            if (!window.userState.lang) {
+                errorElement.innerText = "請選擇語言 / Harap pilih bahasa";
+                errorElement.classList.remove('hidden');
+                return;
+            }
+
+            window.userState.name = nameInput;
+            errorElement.classList.add('hidden');
+            
+            // 設定標題
+            document.getElementById('chat-header-title').innerText = window.userState.lang === 'zh' ? '翻譯聊天室' : 'Obrolan Terjemahan';
+            document.getElementById('chat-header-subtitle').innerText = window.userState.lang === 'zh' ? `您以 中文 登入 (${nameInput})` : `Anda masuk dengan Bahasa Indonesia (${nameInput})`;
+
+            setupScreen.classList.add('hidden');
+            chatScreen.classList.remove('hidden');
+
+            loadMessages();
+        };
+
+        window.leaveChat = () => {
+            if (unsubscribeMessages) {
+                unsubscribeMessages();
+                unsubscribeMessages = null;
+            }
+            chatScreen.classList.add('hidden');
+            setupScreen.classList.remove('hidden');
+            messagesContainer.innerHTML = '';
+        };
+
+        // --- 處理訊息發送與接收 ---
+
+        const loadMessages = () => {
+            if (!currentUser || !db) return; // Auth Guard
+            
+            showLoading(true);
+            const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+            
+            // Rule 1: 嚴格路徑
+            const messagesRef = collection(db, 'artifacts', appId, 'public', 'data', 'chat_messages');
+            
+            // Rule 2: 不使用複雜查詢，由前端排序
+            unsubscribeMessages = onSnapshot(messagesRef, (snapshot) => {
+                showLoading(false);
+                const msgs = [];
+                snapshot.forEach(doc => {
+                    msgs.push({ id: doc.id, ...doc.data() });
+                });
+
+                // 前端排序
+                msgs.sort((a, b) => a.timestamp - b.timestamp);
+                renderMessages(msgs);
+            }, (error) => {
+                console.error("讀取訊息失敗:", error);
+                showLoading(false);
+            });
+        };
+
+        const renderMessages = (msgs) => {
+            messagesContainer.innerHTML = '';
+            
+            msgs.forEach(msg => {
+                const isMe = msg.uid === window.userState.uid;
+                const myLang = window.userState.lang; // 'zh' or 'id'
+                
+                // 決定主文字跟副文字
+                let mainText = '';
+                let subText = '';
+
+                if (myLang === 'zh') {
+                    mainText = msg.text_zh;
+                    subText = msg.originalLang === 'id' ? msg.text_id : '';
+                } else {
+                    mainText = msg.text_id;
+                    subText = msg.originalLang === 'zh' ? msg.text_zh : '';
+                }
+
+                // 若是自己發的，不需要看翻譯小字（或者顯示也可以，這裡選擇如果是自己發的，依然按照自己選擇的語言顯示）
+                if (isMe) {
+                    subText = ''; 
+                }
+
+                const msgDiv = document.createElement('div');
+                msgDiv.className = `max-w-[80%] flex flex-col ${isMe ? 'self-end' : 'self-start'}`;
+
+                // 姓名標籤 (若是別人的訊息)
+                let nameLabel = '';
+                if (!isMe) {
+                    nameLabel = `<span class="text-xs text-gray-500 mb-1 ml-1">${msg.senderName}</span>`;
+                }
+
+                // 訊息氣泡樣式
+                const bubbleClass = isMe 
+                    ? 'bg-blue-600 text-white rounded-2xl rounded-tr-sm' 
+                    : 'bg-white text-gray-800 rounded-2xl rounded-tl-sm shadow-sm border border-gray-100';
+
+                msgDiv.innerHTML = `
+                    ${nameLabel}
+                    <div class="${bubbleClass} px-4 py-2 relative group">
+                        <div class="text-[15px] leading-relaxed break-words">${escapeHTML(mainText)}</div>
+                        ${subText ? `<div class="text-[10px] opacity-60 mt-1 leading-tight break-words border-t ${isMe ? 'border-blue-400' : 'border-gray-200'} pt-1">${escapeHTML(subText)}</div>` : ''}
+                    </div>
+                `;
+                
+                messagesContainer.appendChild(msgDiv);
+            });
+
+            // 滾動到底部
+            messagesContainer.scrollTop = messagesContainer.scrollHeight;
+        };
+
+        window.sendMessage = async () => {
+            const text = messageInput.value.trim();
+            if (!text || !currentUser || !db) return;
+
+            // UI 狀態：發送中
+            messageInput.value = '';
+            messageInput.style.height = 'auto'; // Reset textarea height
+            sendButton.disabled = true;
+            sendButton.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+
+            try {
+                const myLang = window.userState.lang;
+                const targetLang = myLang === 'zh' ? 'id' : 'zh';
+                
+                // 呼叫 Gemini 進行翻譯
+                const translatedText = await translateText(text, targetLang);
+
+                // 準備寫入資料庫的資料
+                const payload = {
+                    uid: window.userState.uid,
+                    senderName: window.userState.name,
+                    originalLang: myLang,
+                    text_zh: myLang === 'zh' ? text : translatedText,
+                    text_id: myLang === 'id' ? text : translatedText,
+                    timestamp: Date.now()
+                };
+
+                const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+                const messagesRef = collection(db, 'artifacts', appId, 'public', 'data', 'chat_messages');
+                await addDoc(messagesRef, payload);
+
+            } catch (error) {
+                console.error("發送失敗:", error);
+                alert(window.userState.lang === 'zh' ? "發送失敗，請重試" : "Gagal mengirim, silakan coba lagi");
+            } finally {
+                sendButton.disabled = false;
+                sendButton.innerHTML = '<i class="fas fa-paper-plane"></i>';
+                messagesContainer.scrollTop = messagesContainer.scrollHeight;
+            }
+        };
+
+        // --- 輔助功能 ---
+        
+        // Textarea 自動增高與 Enter 發送
+        messageInput.addEventListener('input', function() {
+            this.style.height = 'auto';
+            this.style.height = (this.scrollHeight) + 'px';
+            if (this.value.trim() === '') {
+                sendButton.disabled = true;
+            } else {
+                sendButton.disabled = false;
+            }
+        });
+
+        messageInput.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                if (!sendButton.disabled) {
+                    sendMessage();
+                }
+            }
+        });
+
+        function showLoading(show) {
+            if (show) {
+                loadingOverlay.classList.remove('hidden');
+                loadingText.innerText = window.userState.lang === 'zh' ? '載入訊息中...' : 'Memuat pesan...';
+            } else {
+                loadingOverlay.classList.add('hidden');
+            }
+        }
+
+        function escapeHTML(str) {
+            return str.replace(/[&<>'"]/g, 
+                tag => ({
+                    '&': '&amp;',
+                    '<': '&lt;',
+                    '>': '&gt;',
+                    "'": '&#39;',
+                    '"': '&quot;'
+                }[tag])
+            );
+        }
+    </script>
+</body>
+</html>
